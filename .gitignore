@@ -6,7 +6,7 @@ temp/
 /AGENTS.md
 
 # Downloaded datasets and local cache
-/data/
+/data/raw/
 
 # Из https://github.com/github/gitignore/blob/main/Python.gitignore:
 
