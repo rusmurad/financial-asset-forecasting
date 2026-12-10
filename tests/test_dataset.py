@@ -6,8 +6,10 @@ import pandas as pd
 
 from utils.dataset import (
     BASE_FEATURE_COLS,
+    FEATURE_GROUPS,
     TOP_TICKERS,
     add_base_features,
+    add_extended_features,
     add_targets,
     load_quotes_clean,
     prepare_dataset,
@@ -29,9 +31,9 @@ def make_synthetic_quotes(n_days=80, tickers=("AAA", "BBB")):
                     "Open": price,
                     "High": price + 1.0,
                     "Low": price - 1.0,
-                    "Close": price,
+                    "Close": price + 0.5,
                     "Adj Close": price,
-                    "Volume": 1000.0 + offset * 500.0,
+                    "Volume": 1000.0 + offset * 500.0 + (day.day * 10.0),
                 }
             )
     return pd.DataFrame(rows)
@@ -74,6 +76,20 @@ class DatasetPipelineTests(unittest.TestCase):
 
         left = base.loc[base["Date"] <= cutoff, BASE_FEATURE_COLS].reset_index(drop=True)
         right = after.loc[after["Date"] <= cutoff, BASE_FEATURE_COLS].reset_index(drop=True)
+        pd.testing.assert_frame_equal(left, right)
+
+    def test_extended_features_have_no_lookahead_leakage(self):
+        quotes = make_synthetic_quotes(n_days=100, tickers=("AAA", "BBB", "CCC"))
+        cutoff = quotes["Date"].unique()[75]
+        all_cols = sum(FEATURE_GROUPS.values(), [])
+
+        base = add_extended_features(quotes)
+        altered = quotes.copy()
+        altered.loc[altered["Date"] > cutoff, ["Open", "High", "Low", "Close", "Adj Close", "Volume"]] *= 5.0
+        after = add_extended_features(altered)
+
+        left = base.loc[base["Date"] <= cutoff, all_cols].reset_index(drop=True)
+        right = after.loc[after["Date"] <= cutoff, all_cols].reset_index(drop=True)
         pd.testing.assert_frame_equal(left, right)
 
     def test_split_by_dates_purges_boundary_targets(self):

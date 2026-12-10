@@ -34,6 +34,33 @@ BASE_FEATURE_COLS = [
     "volume_to_med_21",
 ]
 
+FEATURE_GROUPS = {
+    "base": list(BASE_FEATURE_COLS),
+    "volatility": [
+        "vol_63d",
+        "vol_ratio_5_21",
+        "vol_ratio_21_63",
+        "intraday_range",
+        "intraday_range_21",
+        "candle_body",
+    ],
+    "momentum": [
+        "ret_10d",
+        "ret_63d",
+        "mom_5_21",
+        "rsi_14",
+        "pos_in_range_21",
+        "drawdown_63",
+    ],
+    "market": [
+        "mkt_ret_5d",
+        "mkt_ret_21d",
+        "mkt_vol_21d",
+        "rel_ret_21d",
+        "rank_ret_21d",
+    ],
+}
+
 
 def find_project_root():
     return Path(__file__).resolve().parents[1]
@@ -161,6 +188,49 @@ def add_base_features(quotes):
     df["log_volume"] = np.log1p(df["Volume"])
     vol_med_21 = by_ticker["Volume"].transform(lambda s: s.rolling(21).median()).replace(0, np.nan)
     df["volume_to_med_21"] = df["Volume"] / vol_med_21
+    return df
+
+
+def add_extended_features(quotes):
+    df = add_base_features(quotes)
+    by_ticker = df.groupby("Ticker", sort=False)
+
+    df["vol_63d"] = df.groupby("Ticker", sort=False)["ret_1d"].transform(lambda s: s.rolling(63).std())
+    df["vol_ratio_5_21"] = df["vol_5d"] / df["vol_21d"].replace(0, np.nan)
+    df["vol_ratio_21_63"] = df["vol_21d"] / df["vol_63d"].replace(0, np.nan)
+    df["intraday_range"] = (df["High"] - df["Low"]) / df["Close"]
+    df["intraday_range_21"] = df.groupby("Ticker", sort=False)["intraday_range"].transform(
+        lambda s: s.rolling(21).mean()
+    )
+    df["candle_body"] = (df["Close"] - df["Open"]) / df["Open"]
+
+    df["ret_10d"] = by_ticker["Adj Close"].pct_change(10, fill_method=None)
+    df["ret_63d"] = by_ticker["Adj Close"].pct_change(63, fill_method=None)
+    df["mom_5_21"] = df["ret_5d"] - df["ret_21d"]
+
+    delta = by_ticker["Adj Close"].diff()
+    gain = delta.clip(lower=0)
+    loss = (-delta).clip(lower=0)
+    avg_gain = gain.groupby(df["Ticker"], sort=False).transform(lambda s: s.rolling(14).mean())
+    avg_loss = loss.groupby(df["Ticker"], sort=False).transform(lambda s: s.rolling(14).mean())
+    rs = avg_gain / avg_loss.replace(0, np.nan)
+    df["rsi_14"] = 100 - 100 / (1 + rs)
+    df.loc[(avg_loss == 0) & (avg_gain > 0), "rsi_14"] = 100.0
+    df.loc[(avg_loss == 0) & (avg_gain == 0), "rsi_14"] = 50.0
+
+    roll_high_21 = by_ticker["Adj Close"].transform(lambda s: s.rolling(21).max())
+    roll_low_21 = by_ticker["Adj Close"].transform(lambda s: s.rolling(21).min())
+    df["pos_in_range_21"] = (df["Adj Close"] - roll_low_21) / (roll_high_21 - roll_low_21).replace(0, np.nan)
+
+    roll_max_63 = by_ticker["Adj Close"].transform(lambda s: s.rolling(63).max())
+    df["drawdown_63"] = df["Adj Close"] / roll_max_63 - 1
+
+    by_date = df.groupby("Date", sort=False)
+    df["mkt_ret_5d"] = by_date["ret_5d"].transform("mean")
+    df["mkt_ret_21d"] = by_date["ret_21d"].transform("mean")
+    df["mkt_vol_21d"] = by_date["vol_21d"].transform("mean")
+    df["rel_ret_21d"] = df["ret_21d"] - df["mkt_ret_21d"]
+    df["rank_ret_21d"] = by_date["ret_21d"].rank(pct=True)
     return df
 
 
