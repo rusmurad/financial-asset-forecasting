@@ -1,0 +1,34 @@
+import re
+from datetime import date as Date
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class ServiceInfo(BaseModel):
+    description: str
+    classifier: str
+    classification_horizon: int
+    threshold: float
+
+
+class ForecastRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ticker: str = Field(strict=True, min_length=1, max_length=10)
+    date: Date
+    model: Literal["classification", "regression", "both"] = "classification"
+
+    @field_validator("ticker", mode="before")
+    @classmethod
+    def normalize_ticker(cls, value: object) -> object:
+        return value.strip().upper() if isinstance(value, str) else value
+
+    @field_validator("date", mode="before")
+    @classmethod
+    def check_date_format(cls, value: object) -> object:
+        if type(value) is Date:
+            return value
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+            raise ValueError("Expected a date in YYYY-MM-DD format")
+        return value
