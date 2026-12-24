@@ -8,9 +8,14 @@ router = APIRouter()
 
 @router.get("/info", response_model=ServiceInfo)
 def info() -> ServiceInfo:
+    """Return service description and supported prediction models."""
+
     return ServiceInfo(
-        description="Forecast the return class of a stock using adjusted closing prices.",
+        description=("Forecast stock returns and return classes using historical market data."),
         classifier="LogisticRegression",
+        regressor="LinearRegression",
         classification_horizon=DEFAULT_HORIZON,
+        regression_horizon=DEFAULT_HORIZON,
         threshold=DEFAULT_CLASS_THRESHOLD,
+        supported_modes=["classification", "regression", "both"],
     )
