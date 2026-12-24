@@ -1,4 +1,4 @@
-"""Временное in-memory хранилище прогнозов до подключения БД."""
+"""Контракт хранилища прогнозов и in-memory реализация для unit-тестов."""
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -31,14 +31,19 @@ class PredictionRepository(Protocol):
         regression: RegressionResult | None,
     ) -> int: ...
 
-    def list_by_user(self, user_id: int) -> list[PredictionRecord]: ...
+    def list_by_user(
+        self, user_id: int, *, limit: int | None = None, offset: int = 0
+    ) -> list[PredictionRecord]: ...
+
+    def delete_by_user(self, user_id: int) -> int: ...
 
 
 class InMemoryPredictionRepository:
-    """TODO(db): заменить на SQLAlchemy."""
+    """In-memory реализация для изолированных unit-тестов."""
 
     def __init__(self) -> None:
         self._records: list[PredictionRecord] = []
+        self._next_id = 1
         self._lock = Lock()
 
     def add(
@@ -52,7 +57,7 @@ class InMemoryPredictionRepository:
     ) -> int:
         with self._lock:
             record = PredictionRecord(
-                id=len(self._records) + 1,
+                id=self._next_id,
                 user_id=user_id,
                 ticker=ticker,
                 quote_date=quote_date,
@@ -61,13 +66,23 @@ class InMemoryPredictionRepository:
                 classification=classification,
                 regression=regression,
             )
+            self._next_id += 1
             self._records.append(record)
             return record.id
 
-    def list_by_user(self, user_id: int) -> list[PredictionRecord]:
+    def list_by_user(
+        self, user_id: int, *, limit: int | None = None, offset: int = 0
+    ) -> list[PredictionRecord]:
         with self._lock:
-            return [r for r in self._records if r.user_id == user_id]
+            records = [r for r in self._records if r.user_id == user_id]
+            records.sort(key=lambda r: (r.created_at, r.id), reverse=True)
+            if limit is None:
+                return records[offset:]
+            return records[offset : offset + limit]
 
-    def clear(self) -> None:
+    def delete_by_user(self, user_id: int) -> int:
         with self._lock:
-            self._records.clear()
+            remaining = [r for r in self._records if r.user_id != user_id]
+            deleted = len(self._records) - len(remaining)
+            self._records = remaining
+            return deleted

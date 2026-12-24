@@ -1,0 +1,58 @@
+x-postgres-env: &postgres-env
+  POSTGRES_DB: ${POSTGRES_DB:-forecasting}
+  POSTGRES_USER: ${POSTGRES_USER:-forecasting}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a non-empty POSTGRES_PASSWORD in .env}
+
+services:
+  db:
+    image: postgres:17.12-bookworm
+    environment: *postgres-env
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -t 2 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 2s
+      timeout: 3s
+      start_period: 5s
+      retries: 15
+
+  migrate:
+    image: "${COMPOSE_PROJECT_NAME}-api"
+    pull_policy: never
+    command: ["alembic", "upgrade", "head"]
+    env_file:
+      - .env
+    environment: *postgres-env
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment: *postgres-env
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          from urllib.request import urlopen;
+          urlopen("http://127.0.0.1:8000/health", timeout=6).close()
+      interval: 5s
+      timeout: 7s
+      start_period: 5s
+      retries: 3
+
+volumes:
+  postgres_data:

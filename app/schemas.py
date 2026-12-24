@@ -1,5 +1,6 @@
 import re
 from datetime import date as Date
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -61,9 +62,39 @@ class ForecastResponse(BaseModel):
     regression: RegressionResult | None = None
 
 
+class HistoryItem(BaseModel):
+    prediction_id: int
+    ticker: str
+    date: Date
+    requested_model: Literal["classification", "regression", "both"]
+    classification: ClassificationResult | None
+    regression: RegressionResult | None
+    created_at: datetime
+
+
+class HistoryResponse(BaseModel):
+    items: list[HistoryItem]
+    limit: int
+    offset: int
+
+
+class DeleteHistoryResponse(BaseModel):
+    deleted: int
+
+
 class StatsResponse(BaseModel):
     total: int
     errors: int
     p50_ms: float | None = None
     p95_ms: float | None = None
     p99_ms: float | None = None
+
+
+class HealthOK(BaseModel):
+    status: Literal["ok"]
+    database: Literal["ok"]
+
+
+class HealthUnavailable(BaseModel):
+    status: Literal["unavailable"]
+    database: Literal["unavailable"]
