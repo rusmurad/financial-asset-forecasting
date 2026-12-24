@@ -1,4 +1,4 @@
-"""ЗАГЛУШКА: интерфейс с данными юзеров. Временное решение, in-memory."""
+"""Контракт хранилища пользователей и in-memory реализация для изолированных тестов."""
 
 from dataclasses import dataclass
 from threading import Lock
@@ -30,7 +30,10 @@ class UserRepository(Protocol):
 
 
 class InMemoryUserRepository:
-    """TODO(db): заменить через БД."""
+    """In-memory реализация для изолированных unit-тестов.
+
+    Основное приложение использует PostgreSQL.
+    """
 
     def __init__(self) -> None:
         self._users: dict[int, User] = {}

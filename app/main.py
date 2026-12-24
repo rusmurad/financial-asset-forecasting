@@ -5,17 +5,30 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import (
+    DBAPIError,
+    IntegrityError,
+    OperationalError,
+    SQLAlchemyError,
+)
+from sqlalchemy.exc import TimeoutError as SATimeoutError
+from sqlalchemy.orm import sessionmaker
 
 from app.config import get_settings
+from app.db.session import create_db_engine
 from app.middleware import RequestStatsMiddleware
 from app.ml.classifier import ReturnClassifier
 from app.routes.auth import router as auth_router
 from app.routes.forward import router as forward_router
+from app.routes.health import health
+from app.routes.health import router as health_router
+from app.routes.history import router as history_router
 from app.routes.info import router as info_router
 from app.routes.stats import router as stats_router
+from app.schemas import HealthUnavailable
 from app.services.forecast import ForecastService
 from utils.dataset import KEYS, QUOTE_FIELDS
 
@@ -65,7 +78,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         start_date=settings.forecast_start_date,
         end_date=settings.forecast_end_date,
     )
-    yield
+    engine = create_db_engine(settings)
+    try:
+        application.state.db_sessionmaker = sessionmaker(bind=engine)
+        yield
+    finally:
+        engine.dispose()
 
 
 app = FastAPI(title="Financial Asset Forecasting", lifespan=lifespan)
@@ -73,7 +91,51 @@ app.add_middleware(RequestStatsMiddleware, fastapi_app=app)
 app.include_router(info_router)
 app.include_router(auth_router)
 app.include_router(forward_router)
+app.include_router(history_router)
 app.include_router(stats_router)
+app.include_router(health_router)
+
+UNAVAILABLE_SQLSTATES = frozenset({"3D000", "53300", "57014", "57P01", "57P02", "57P03"})
+
+
+def _sqlstate(exc: DBAPIError) -> str | None:
+    state = getattr(exc.orig, "sqlstate", None)
+    return state if isinstance(state, str) and state else None
+
+
+def _is_database_unavailable(exc: SQLAlchemyError) -> bool:
+    if isinstance(exc, IntegrityError):
+        return False
+    if isinstance(exc, SATimeoutError):
+        return True
+    if isinstance(exc, DBAPIError):
+        if exc.connection_invalidated:
+            return True
+        state = _sqlstate(exc)
+        if state is not None:
+            return state[:2] in {"08", "28"} or state in UNAVAILABLE_SQLSTATES
+    if isinstance(exc, OperationalError):
+        return _sqlstate(exc) is None
+    return False
+
+
+@app.exception_handler(SQLAlchemyError)
+async def database_error(request: Request, exc: SQLAlchemyError) -> JSONResponse:
+    if request.scope.get("endpoint") is health:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content=HealthUnavailable(status="unavailable", database="unavailable").model_dump(),
+        )
+    if _is_database_unavailable(exc):
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"detail": "Database unavailable"},
+        )
+    logger.error("Database operation failed")
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Internal server error"},
+    )
 
 
 # Заменяет стандартный 422 на безопасный

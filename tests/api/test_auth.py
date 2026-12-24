@@ -6,8 +6,10 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from sqlalchemy.orm import Session
 
 from app.config import Settings
+from app.db.session import get_db
 from app.dependencies import get_user_repository, require_admin
 from app.main import app
 from app.repositories.users import InMemoryUserRepository
@@ -108,6 +110,7 @@ def test_require_admin(users: InMemoryUserRepository, jwt_secret: str) -> None:
     protected = FastAPI()
     protected.delete("/protected", dependencies=[Depends(require_admin)])(lambda: None)
     protected.dependency_overrides[get_user_repository] = lambda: users
+    protected.dependency_overrides[get_db] = lambda: Session()
     regular = users.add("alice", hash_password("x"))
     admin = users.add("root", hash_password("x"), is_admin=True)
     lifetime = timedelta(minutes=5)

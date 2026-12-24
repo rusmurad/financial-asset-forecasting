@@ -14,6 +14,12 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 BAD_REQUEST: dict[int | str, dict[str, Any]] = {400: {"model": ErrorResponse}}
 UNAUTHORIZED: dict[int | str, dict[str, Any]] = {401: {"model": ErrorResponse}}
+UNAVAILABLE: dict[int | str, dict[str, Any]] = {
+    503: {"model": ErrorResponse, "description": "Database unavailable"}
+}
+REGISTER_RESPONSES = {**BAD_REQUEST, **UNAVAILABLE}
+LOGIN_RESPONSES = {**UNAUTHORIZED, **UNAVAILABLE}
+ME_RESPONSES = {**UNAUTHORIZED, **UNAVAILABLE}
 
 
 def _to_response(user: User) -> UserResponse:
@@ -27,7 +33,7 @@ def _to_response(user: User) -> UserResponse:
     "/register",
     response_model=UserResponse,
     status_code=status.HTTP_201_CREATED,
-    responses=BAD_REQUEST,
+    responses=REGISTER_RESPONSES,
 )
 def register(body: RegisterRequest, users: UsersDep) -> UserResponse:
     try:
@@ -38,7 +44,7 @@ def register(body: RegisterRequest, users: UsersDep) -> UserResponse:
     return _to_response(user)
 
 
-@router.post("/login", response_model=TokenResponse, responses=UNAUTHORIZED)
+@router.post("/login", response_model=TokenResponse, responses=LOGIN_RESPONSES)
 def login(
     form: Annotated[OAuth2PasswordRequestForm, Depends()],
     users: UsersDep,
@@ -59,6 +65,6 @@ def login(
     return TokenResponse(access_token=token)
 
 
-@router.get("/me", response_model=UserResponse, responses=UNAUTHORIZED)
+@router.get("/me", response_model=UserResponse, responses=ME_RESPONSES)
 def me(user: CurrentUserDep) -> UserResponse:
     return _to_response(user)

@@ -5,34 +5,38 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
+from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.repositories.predictions import InMemoryPredictionRepository, PredictionRepository
+from app.db.session import get_db
+from app.repositories.postgres_predictions import PostgresPredictionRepository
+from app.repositories.postgres_users import PostgresUserRepository
+from app.repositories.predictions import PredictionRepository
 from app.repositories.request_logs import (
     InMemoryRequestLogRepository,
     RequestLogEntry,
     RequestLogRepository,
 )
-from app.repositories.users import InMemoryUserRepository, User, UserRepository
+from app.repositories.users import User, UserRepository
 from app.security import decode_access_token
 from app.services.forecast import ForecastService
 
 # нет header => 401. В Swagger появляется кнопка Authorize.
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
 
-_temporary_users = InMemoryUserRepository()
-_temporary_predictions = InMemoryPredictionRepository()
 _temporary_request_logs = InMemoryRequestLogRepository()
 
 
-def get_user_repository() -> UserRepository:
-    # TODO(db): взять сессию БД через Depends и вернуть SQLAlchemy репу.
-    return _temporary_users
+def get_user_repository(
+    session: Annotated[Session, Depends(get_db, scope="function")],
+) -> UserRepository:
+    return PostgresUserRepository(session)
 
 
-def get_prediction_repository() -> PredictionRepository:
-    # TODO(db): взять сессию БД через Depends и вернуть SQLAlchemy репу.
-    return _temporary_predictions
+def get_prediction_repository(
+    session: Annotated[Session, Depends(get_db, scope="function")],
+) -> PredictionRepository:
+    return PostgresPredictionRepository(session)
 
 
 def get_request_log_repository() -> RequestLogRepository:
@@ -63,6 +67,7 @@ def get_current_user(
     token: Annotated[str, Depends(oauth2_scheme)],
     users: UsersDep,
     settings: SettingsDep,
+    session: Annotated[Session, Depends(get_db, scope="function")],
 ) -> User:
     user_id = decode_access_token(token, settings.jwt_secret.get_secret_value())
     user = None if user_id is None else users.get_by_id(user_id)
@@ -72,6 +77,8 @@ def get_current_user(
             "Could not validate credentials",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    # Освобождаем соединение после чтения пользователя до ML inference.
+    session.rollback()
     return user
 
 

@@ -14,7 +14,7 @@ FORWARD_RESPONSES: dict[int | str, dict[str, Any]] = {
     400: {"model": ErrorResponse},
     401: {"model": ErrorResponse},
     404: {"model": ErrorResponse},
-    503: {"model": ErrorResponse},
+    503: {"model": ErrorResponse, "description": "Database, forecast data, or model unavailable"},
 }
 
 
