@@ -5,6 +5,7 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
+from tests.quotes_factory import make_synthetic_quotes
 from utils.dataset import (
     BASE_FEATURE_COLS,
     FEATURE_GROUPS,
@@ -17,27 +18,6 @@ from utils.dataset import (
     prepare_dataset,
     purged_time_series_splits,
 )
-
-
-def make_synthetic_quotes(n_days=80, tickers=("AAA", "BBB")):
-    dates = pd.bdate_range("2020-01-02", periods=n_days)
-    rows = []
-    for offset, ticker in enumerate(tickers):
-        prices = 100.0 + offset * 50.0 + np.arange(n_days, dtype=float)
-        for day, price in zip(dates, prices):
-            rows.append(
-                {
-                    "Date": day,
-                    "Ticker": ticker,
-                    "Open": price,
-                    "High": price + 1.0,
-                    "Low": price - 1.0,
-                    "Close": price + 0.5,
-                    "Adj Close": price,
-                    "Volume": 1000.0 + offset * 500.0 + (day.day * 10.0),
-                }
-            )
-    return pd.DataFrame(rows)
 
 
 def make_raw_prices() -> pd.DataFrame:

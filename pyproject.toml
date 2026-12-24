@@ -51,7 +51,7 @@ warn_unused_ignores = true
 
 # These libraries ship without type information.
 [[tool.mypy.overrides]]
-module = ["exchange_calendars", "sklearn.*", "yfinance"]
+module = ["exchange_calendars", "joblib", "sklearn.*", "yfinance"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
