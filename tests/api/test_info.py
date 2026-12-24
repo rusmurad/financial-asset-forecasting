@@ -3,17 +3,26 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 
-def test_info_reports_public_classification_settings() -> None:
+def test_info_reports_public_model_settings() -> None:
     with TestClient(app) as client:
         response = client.get("/info")
 
     assert response.status_code == 200
+
     info = response.json()
+
     assert "return" in info["description"].lower()
     assert "class" in info["description"].lower()
     assert info["classifier"] == "LogisticRegression"
+    assert info["regressor"] == "LinearRegression"
     assert info["classification_horizon"] == 21
+    assert info["regression_horizon"] == 21
     assert info["threshold"] == 0.03
+    assert info["supported_modes"] == [
+        "classification",
+        "regression",
+        "both",
+    ]
 
 
 def test_swagger_documents_info_response() -> None:

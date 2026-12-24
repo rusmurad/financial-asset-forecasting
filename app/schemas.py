@@ -9,8 +9,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 class ServiceInfo(BaseModel):
     description: str
     classifier: str
+    regressor: str
     classification_horizon: int
+    regression_horizon: int
     threshold: float
+    supported_modes: list[Literal["classification", "regression", "both"]]
 
 
 class ForecastRequest(BaseModel):
