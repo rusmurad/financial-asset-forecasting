@@ -2,17 +2,20 @@
 
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 
 from app.config import Settings, get_settings
+from app.repositories.predictions import InMemoryPredictionRepository, PredictionRepository
 from app.repositories.users import InMemoryUserRepository, User, UserRepository
 from app.security import decode_access_token
+from app.services.forecast import ForecastService
 
 # нет header => 401. В Swagger появляется кнопка Authorize.
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
 
 _temporary_users = InMemoryUserRepository()
+_temporary_predictions = InMemoryPredictionRepository()
 
 
 def get_user_repository() -> UserRepository:
@@ -20,8 +23,20 @@ def get_user_repository() -> UserRepository:
     return _temporary_users
 
 
+def get_prediction_repository() -> PredictionRepository:
+    # TODO(db): взять сессию БД через Depends и вернуть SQLAlchemy репу.
+    return _temporary_predictions
+
+
+def get_forecast_service(request: Request) -> ForecastService:
+    service: ForecastService = request.app.state.forecast_service
+    return service
+
+
 # прокидываем Depends
 UsersDep = Annotated[UserRepository, Depends(get_user_repository)]
+PredictionsDep = Annotated[PredictionRepository, Depends(get_prediction_repository)]
+ForecastServiceDep = Annotated[ForecastService, Depends(get_forecast_service)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 

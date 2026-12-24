@@ -32,3 +32,30 @@ class ForecastRequest(BaseModel):
         if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
             raise ValueError("Expected a date in YYYY-MM-DD format")
         return value
+
+
+class ClassProbabilities(BaseModel):
+    down: float
+    neutral: float
+    up: float
+
+
+class ClassificationResult(BaseModel):
+    version: str
+    horizon: int
+    predicted_class: int
+    probabilities: ClassProbabilities
+
+
+class RegressionResult(BaseModel):
+    version: str
+    horizon: int
+    predicted_return: float
+
+
+class ForecastResponse(BaseModel):
+    prediction_id: int
+    ticker: str
+    date: Date
+    classification: ClassificationResult | None = None
+    regression: RegressionResult | None = None
