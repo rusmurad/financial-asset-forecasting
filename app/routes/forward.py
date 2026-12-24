@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException, status
 
 from app.auth_schemas import ErrorResponse
 from app.dependencies import CurrentUserDep, ForecastServiceDep, PredictionsDep
-from app.ml.classifier import InsufficientHistoryError, QuoteNotFoundError
+from app.ml.errors import InsufficientHistoryError, QuoteNotFoundError
 from app.schemas import ForecastRequest, ForecastResponse
 from app.services.forecast import ForecastDateOutOfRangeError, ModelNotAvailableError
 

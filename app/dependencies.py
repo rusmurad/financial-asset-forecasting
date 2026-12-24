@@ -1,5 +1,6 @@
 """Зависимости FastAPI, shared by routes."""
 
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
@@ -7,7 +8,11 @@ from fastapi.security import OAuth2PasswordBearer
 
 from app.config import Settings, get_settings
 from app.repositories.predictions import InMemoryPredictionRepository, PredictionRepository
-from app.repositories.request_logs import InMemoryRequestLogRepository, RequestLogRepository
+from app.repositories.request_logs import (
+    InMemoryRequestLogRepository,
+    RequestLogEntry,
+    RequestLogRepository,
+)
 from app.repositories.users import InMemoryUserRepository, User, UserRepository
 from app.security import decode_access_token
 from app.services.forecast import ForecastService
@@ -31,8 +36,14 @@ def get_prediction_repository() -> PredictionRepository:
 
 
 def get_request_log_repository() -> RequestLogRepository:
-    # TODO(db): взять сессию БД через Depends и вернуть SQLAlchemy репу.
+    # TODO(db): для роута GET /stats взять сессию БД через Depends и вернуть SQLAlchemy репу.
     return _temporary_request_logs
+
+
+def get_request_log_writer() -> Callable[[RequestLogEntry], None]:
+    # TODO(db): middleware вызывает writer в отдельном потоке без FastAPI Depends;
+    # вернуть функцию, которая сама открывает сессию БД, пишет entry, делает commit и закрывает ее.
+    return _temporary_request_logs.add
 
 
 def get_forecast_service(request: Request) -> ForecastService:

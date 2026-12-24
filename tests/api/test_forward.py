@@ -1,16 +1,17 @@
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import date, timedelta
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from app.config import get_settings
+from app.config import Settings
 from app.dependencies import (
     get_forecast_service,
     get_prediction_repository,
@@ -30,10 +31,11 @@ class FakeRegressor:
     def __init__(self, predicted_return: float = 0.025, fail: bool = False) -> None:
         self.predicted_return = predicted_return
         self.fail = fail
-        self.calls: list[tuple[str, date, int]] = []
+        self.calls: list[tuple[str, date, date]] = []
 
     def predict(self, history: pd.DataFrame, ticker: str, day: date) -> RegressionPrediction:
-        self.calls.append((ticker, day, len(history)))
+        max_date = history["Date"].max().date()
+        self.calls.append((ticker, day, max_date))
         if self.fail:
             raise RuntimeError("regressor failure")
         return RegressionPrediction(
@@ -41,6 +43,17 @@ class FakeRegressor:
             horizon=21,
             predicted_return=self.predicted_return,
         )
+
+
+@dataclass
+class ForwardEnv:
+    client: TestClient
+    headers: dict[str, str]
+    other_headers: dict[str, str]
+    predictions: InMemoryPredictionRepository
+    regressor: FakeRegressor
+    quotes: pd.DataFrame
+    service: ForecastService
 
 
 def make_test_quotes_and_classifier() -> tuple[pd.DataFrame, ReturnClassifier]:
@@ -68,24 +81,15 @@ def make_test_quotes_and_classifier() -> tuple[pd.DataFrame, ReturnClassifier]:
 
 
 @pytest.fixture
-def env(
-    jwt_secret: str,
-) -> Iterator[
-    tuple[
-        TestClient,
-        dict[str, str],
-        InMemoryPredictionRepository,
-        FakeRegressor,
-        pd.DataFrame,
-    ]
-]:
+def env(jwt_secret: str) -> Iterator[ForwardEnv]:
     quotes, classifier = make_test_quotes_and_classifier()
     regressor = FakeRegressor()
     users = InMemoryUserRepository()
     predictions = InMemoryPredictionRepository()
-    user = users.add("alice", hash_password("correct-password"))
-    token = create_access_token(user.id, jwt_secret, timedelta(minutes=30))
-    headers = {"Authorization": f"Bearer {token}"}
+    alice = users.add("alice", hash_password("correct-password"))
+    bob = users.add("bob", hash_password("correct-password"))
+    alice_token = create_access_token(alice.id, jwt_secret, timedelta(minutes=30))
+    bob_token = create_access_token(bob.id, jwt_secret, timedelta(minutes=30))
 
     service = ForecastService(
         quotes=quotes,
@@ -98,35 +102,42 @@ def env(
     app.dependency_overrides[get_user_repository] = lambda: users
     app.dependency_overrides[get_prediction_repository] = lambda: predictions
     app.dependency_overrides[get_forecast_service] = lambda: service
-    with TestClient(app) as client:
-        yield client, headers, predictions, regressor, quotes
-    app.dependency_overrides.clear()
+    try:
+        with TestClient(app) as client:
+            yield ForwardEnv(
+                client=client,
+                headers={"Authorization": f"Bearer {alice_token}"},
+                other_headers={"Authorization": f"Bearer {bob_token}"},
+                predictions=predictions,
+                regressor=regressor,
+                quotes=quotes,
+                service=service,
+            )
+    finally:
+        app.dependency_overrides.clear()
 
 
-def test_forward_requires_auth(
-    env: tuple[
-        TestClient, dict[str, str], InMemoryPredictionRepository, FakeRegressor, pd.DataFrame
-    ],
-) -> None:
-    client, _, predictions, _, quotes = env
-    day = quotes.iloc[-1]["Date"].date().isoformat()
-    response = client.post("/forward", json={"ticker": "AAPL", "date": day})
-    assert response.status_code == 401
-    assert predictions.list_by_user(1) == []
+def test_forward_requires_valid_auth(env: ForwardEnv, jwt_secret: str) -> None:
+    day = env.quotes.iloc[-1]["Date"].date().isoformat()
+    assert env.client.post("/forward", json={"ticker": "AAPL", "date": day}).status_code == 401
 
-
-def test_forward_classification_mode(
-    env: tuple[
-        TestClient, dict[str, str], InMemoryPredictionRepository, FakeRegressor, pd.DataFrame
-    ],
-) -> None:
-    client, headers, predictions, regressor, quotes = env
-    day = quotes.iloc[-1]["Date"].date().isoformat()
-
-    response = client.post(
+    expired = create_access_token(1, jwt_secret, timedelta(seconds=-1))
+    response = env.client.post(
         "/forward",
-        json={"ticker": " aapl ", "date": day, "model": "classification"},
-        headers=headers,
+        json={"ticker": "AAPL", "date": day},
+        headers={"Authorization": f"Bearer {expired}"},
+    )
+    assert response.status_code == 401
+    assert env.predictions.list_by_user(1) == []
+
+
+def test_forward_classification_mode_and_user_attribution(env: ForwardEnv) -> None:
+    day = env.quotes.iloc[-1]["Date"].date().isoformat()
+
+    response = env.client.post(
+        "/forward",
+        json={"ticker": " aapl ", "date": day},
+        headers=env.headers,
     )
 
     assert response.status_code == 200
@@ -137,25 +148,27 @@ def test_forward_classification_mode(
     assert body["classification"]["version"] == "logreg-v1"
     assert body["classification"]["horizon"] == 21
     assert body["classification"]["predicted_class"] in (-1, 0, 1)
-    probs = body["classification"]["probabilities"]
-    assert sum(probs.values()) == pytest.approx(1.0)
+    assert sum(body["classification"]["probabilities"].values()) == pytest.approx(1.0)
     assert "regression" not in body
-    assert regressor.calls == []
-    assert len(predictions.list_by_user(1)) == 1
+    assert env.regressor.calls == []
 
-
-def test_forward_regression_mode(
-    env: tuple[
-        TestClient, dict[str, str], InMemoryPredictionRepository, FakeRegressor, pd.DataFrame
-    ],
-) -> None:
-    client, headers, predictions, regressor, quotes = env
-    day = quotes.iloc[-1]["Date"].date().isoformat()
-
-    response = client.post(
+    second = env.client.post(
         "/forward",
-        json={"ticker": "AAPL", "date": day, "model": "regression"},
-        headers=headers,
+        json={"ticker": "AAPL", "date": day, "model": "classification"},
+        headers=env.other_headers,
+    )
+    assert second.status_code == 200
+    assert len(env.predictions.list_by_user(1)) == 1
+    assert len(env.predictions.list_by_user(2)) == 1
+
+
+def test_forward_regression_mode_receives_cutoff_history(env: ForwardEnv) -> None:
+    day = env.quotes.iloc[70]["Date"].date()
+
+    response = env.client.post(
+        "/forward",
+        json={"ticker": "AAPL", "date": day.isoformat(), "model": "regression"},
+        headers=env.headers,
     )
 
     assert response.status_code == 200
@@ -167,22 +180,16 @@ def test_forward_regression_mode(
         "horizon": 21,
         "predicted_return": 0.025,
     }
-    assert len(regressor.calls) == 1
-    assert len(predictions.list_by_user(1)) == 1
+    assert env.regressor.calls == [("AAPL", day, day)]
 
 
-def test_forward_both_mode_creates_single_record(
-    env: tuple[
-        TestClient, dict[str, str], InMemoryPredictionRepository, FakeRegressor, pd.DataFrame
-    ],
-) -> None:
-    client, headers, predictions, regressor, quotes = env
-    day = quotes.iloc[-1]["Date"].date().isoformat()
+def test_forward_both_mode_creates_single_record(env: ForwardEnv) -> None:
+    day = env.quotes.iloc[-1]["Date"].date().isoformat()
 
-    response = client.post(
+    response = env.client.post(
         "/forward",
         json={"ticker": "AAPL", "date": day, "model": "both"},
-        headers=headers,
+        headers=env.headers,
     )
 
     assert response.status_code == 200
@@ -190,86 +197,108 @@ def test_forward_both_mode_creates_single_record(
     assert body["prediction_id"] == 1
     assert body["classification"]["version"] == "logreg-v1"
     assert body["regression"]["version"] == "linear-v1"
-    assert len(regressor.calls) == 1
-    records = predictions.list_by_user(1)
+    records = env.predictions.list_by_user(1)
     assert len(records) == 1
     assert records[0].classification is not None
     assert records[0].regression is not None
 
 
-def test_forward_both_mode_does_not_save_partial_result_on_error(
-    env: tuple[
-        TestClient, dict[str, str], InMemoryPredictionRepository, FakeRegressor, pd.DataFrame
-    ],
-) -> None:
-    client, headers, predictions, regressor, quotes = env
-    regressor.fail = True
-    day = quotes.iloc[-1]["Date"].date().isoformat()
+def test_forward_both_mode_does_not_save_partial_result_on_error(env: ForwardEnv) -> None:
+    env.regressor.fail = True
+    day = env.quotes.iloc[-1]["Date"].date().isoformat()
 
     with pytest.raises(RuntimeError, match="regressor failure"):
-        client.post(
+        env.client.post(
             "/forward",
             json={"ticker": "AAPL", "date": day, "model": "both"},
-            headers=headers,
+            headers=env.headers,
         )
 
-    assert predictions.list_by_user(1) == []
+    assert env.predictions.list_by_user(1) == []
 
 
-def test_forward_validation_and_domain_errors(
-    env: tuple[
-        TestClient, dict[str, str], InMemoryPredictionRepository, FakeRegressor, pd.DataFrame
-    ],
-) -> None:
-    client, headers, predictions, _, quotes = env
-    valid_day = quotes.iloc[-1]["Date"].date().isoformat()
-    too_early_history_day = quotes.iloc[10]["Date"].date().isoformat()
+def test_forward_rejects_non_finite_regression_before_saving(env: ForwardEnv) -> None:
+    env.regressor.predicted_return = float("nan")
+    day = env.quotes.iloc[-1]["Date"].date().isoformat()
 
-    bad_model = client.post(
-        "/forward",
-        json={"ticker": "AAPL", "date": valid_day, "model": "unknown"},
-        headers=headers,
+    with pytest.raises(ValidationError):
+        env.client.post(
+            "/forward",
+            json={"ticker": "AAPL", "date": day, "model": "regression"},
+            headers=env.headers,
+        )
+
+    assert env.predictions.list_by_user(1) == []
+
+
+def test_forward_returns_503_when_regressor_not_configured(env: ForwardEnv) -> None:
+    env.service.regressor = None
+    day = env.quotes.iloc[-1]["Date"].date().isoformat()
+
+    for model in ("regression", "both"):
+        response = env.client.post(
+            "/forward",
+            json={"ticker": "AAPL", "date": day, "model": model},
+            headers=env.headers,
+        )
+        assert response.status_code == 503
+    assert env.predictions.list_by_user(1) == []
+
+
+def test_forward_validation_and_domain_errors(env: ForwardEnv) -> None:
+    valid_day = env.quotes.iloc[-1]["Date"].date().isoformat()
+    too_early_history_day = env.quotes.iloc[10]["Date"].date().isoformat()
+
+    assert (
+        env.client.post(
+            "/forward",
+            json={"ticker": "AAPL", "date": valid_day, "model": "unknown"},
+            headers=env.headers,
+        ).status_code
+        == 422
     )
-    assert bad_model.status_code == 422
 
-    weekend = client.post(
-        "/forward",
-        json={"ticker": "AAPL", "date": "2023-04-08", "model": "classification"},
-        headers=headers,
+    for model in ("classification", "regression"):
+        assert (
+            env.client.post(
+                "/forward",
+                json={"ticker": "AAPL", "date": "2023-04-08", "model": model},
+                headers=env.headers,
+            ).status_code
+            == 404
+        )
+        assert (
+            env.client.post(
+                "/forward",
+                json={"ticker": "ZZZZ", "date": valid_day, "model": model},
+                headers=env.headers,
+            ).status_code
+            == 404
+        )
+
+    assert (
+        env.client.post(
+            "/forward",
+            json={"ticker": "AAPL", "date": too_early_history_day, "model": "classification"},
+            headers=env.headers,
+        ).status_code
+        == 400
     )
-    assert weekend.status_code == 404
 
-    unknown_ticker = client.post(
-        "/forward",
-        json={"ticker": "ZZZZ", "date": valid_day, "model": "classification"},
-        headers=headers,
-    )
-    assert unknown_ticker.status_code == 404
+    for bad_date in ("2022-12-30", "2026-01-02"):
+        assert (
+            env.client.post(
+                "/forward",
+                json={"ticker": "AAPL", "date": bad_date, "model": "classification"},
+                headers=env.headers,
+            ).status_code
+            == 400
+        )
 
-    short_history = client.post(
-        "/forward",
-        json={"ticker": "AAPL", "date": too_early_history_day, "model": "classification"},
-        headers=headers,
-    )
-    assert short_history.status_code == 400
-
-    out_of_range = client.post(
-        "/forward",
-        json={"ticker": "AAPL", "date": "2022-12-30", "model": "classification"},
-        headers=headers,
-    )
-    assert out_of_range.status_code == 400
-    assert predictions.list_by_user(1) == []
+    assert env.predictions.list_by_user(1) == []
 
 
-def test_forward_returns_503_when_artifacts_missing(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    jwt_secret: str,
-) -> None:
-    monkeypatch.setenv("ARTIFACTS_DIR", str(tmp_path))
-    get_settings.cache_clear()
-
+def test_forward_returns_503_when_artifacts_missing(jwt_secret: str) -> None:
     users = InMemoryUserRepository()
     user = users.add("alice", hash_password("correct-password"))
     token = create_access_token(user.id, jwt_secret, timedelta(minutes=30))
@@ -284,4 +313,10 @@ def test_forward_returns_503_when_artifacts_missing(
             assert response.status_code == 503
     finally:
         app.dependency_overrides.clear()
-        get_settings.cache_clear()
+
+
+def test_settings_rejects_inverted_forecast_date_range(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FORECAST_START_DATE", "2025-12-31")
+    monkeypatch.setenv("FORECAST_END_DATE", "2023-01-01")
+    with pytest.raises(ValidationError):
+        Settings()  # type: ignore[call-arg]

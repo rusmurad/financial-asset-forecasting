@@ -35,3 +35,7 @@ class InMemoryRequestLogRepository:
     def list_all(self) -> list[RequestLogEntry]:
         with self._lock:
             return list(self._entries)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()

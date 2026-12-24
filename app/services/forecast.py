@@ -4,7 +4,8 @@ from typing import Protocol
 
 import pandas as pd
 
-from app.ml.classifier import QuoteNotFoundError, ReturnClassifier
+from app.ml.classifier import ReturnClassifier
+from app.ml.errors import QuoteNotFoundError
 from app.repositories.predictions import PredictionRepository
 from app.schemas import (
     ClassificationResult,
@@ -70,9 +71,21 @@ class ForecastService:
         if need_reg and self.regressor is None:
             raise ModelNotAvailableError("Regression model is not configured")
 
+        cutoff = pd.Timestamp(request.date)
+        mask = (self.quotes["Ticker"] == request.ticker) & (self.quotes["Date"] <= cutoff)
+        filtered = self.quotes.loc[mask]
+        if filtered["Date"].duplicated().any():
+            raise ValueError(f"Duplicate dates found for {request.ticker}")
+
+        history = filtered.sort_values("Date")
+        if history.empty or history.iloc[-1]["Date"] != cutoff:
+            raise QuoteNotFoundError(
+                f"No quote found for {request.ticker} on {request.date.isoformat()}"
+            )
+
         classification: ClassificationResult | None = None
         if need_cls and self.classifier is not None:
-            cls_pred = self.classifier.predict(self.quotes, request.ticker, request.date)
+            cls_pred = self.classifier.predict(history, request.ticker, request.date)
             classification = ClassificationResult(
                 version=cls_pred.version,
                 horizon=cls_pred.horizon,
@@ -86,13 +99,6 @@ class ForecastService:
 
         regression: RegressionResult | None = None
         if need_reg and self.regressor is not None:
-            cutoff = pd.Timestamp(request.date)
-            mask = (self.quotes["Ticker"] == request.ticker) & (self.quotes["Date"] <= cutoff)
-            history = self.quotes.loc[mask].sort_values("Date")
-            if history.empty or history.iloc[-1]["Date"] != cutoff:
-                raise QuoteNotFoundError(
-                    f"No quote found for {request.ticker} on {request.date.isoformat()}"
-                )
             reg_pred = self.regressor.predict(history, request.ticker, request.date)
             regression = RegressionResult(
                 version=reg_pred.version,

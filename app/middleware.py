@@ -1,12 +1,12 @@
+import asyncio
 import logging
 import time
 from datetime import UTC, datetime
 
-import anyio
 from fastapi import FastAPI
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.dependencies import get_request_log_repository
+from app.dependencies import get_request_log_writer
 from app.repositories.request_logs import RequestLogEntry
 
 logger = logging.getLogger(__name__)
@@ -19,6 +19,7 @@ EXCLUDED_PATHS = frozenset(
         "/docs/oauth2-redirect",
         "/redoc",
         "/openapi.json",
+        "/favicon.ico",
     }
 )
 
@@ -47,7 +48,9 @@ class RequestStatsMiddleware:
         finally:
             duration_ms = (time.perf_counter() - start) * 1000.0
             route = scope.get("route")
-            path = str(getattr(route, "path", scope["path"]))
+            path = (
+                str(route.path) if route is not None and hasattr(route, "path") else "<unmatched>"
+            )
             entry = RequestLogEntry(
                 method=str(scope["method"]),
                 path=path,
@@ -57,10 +60,10 @@ class RequestStatsMiddleware:
             )
             try:
                 provider = self.fastapi_app.dependency_overrides.get(
-                    get_request_log_repository,
-                    get_request_log_repository,
+                    get_request_log_writer,
+                    get_request_log_writer,
                 )
-                repo = provider()
-                await anyio.to_thread.run_sync(repo.add, entry)
+                writer = provider()
+                await asyncio.to_thread(writer, entry)
             except Exception:
                 logger.warning("Failed to record request stats", exc_info=True)

@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -22,11 +23,23 @@ logger = logging.getLogger(__name__)
 
 
 def load_quotes(path: Path) -> pd.DataFrame:
-    quotes = pd.read_csv(path, parse_dates=["Date"])
+    quotes = pd.read_csv(path)
     required = set(KEYS + QUOTE_FIELDS)
     missing = required - set(quotes.columns)
     if missing:
         raise ValueError(f"Quotes file is missing columns: {sorted(missing)}")
+
+    quotes["Date"] = pd.to_datetime(quotes["Date"], format="ISO8601", errors="raise")
+    if quotes["Date"].isna().any():
+        raise ValueError("Quotes file contains invalid Date values")
+
+    for col in QUOTE_FIELDS:
+        quotes[col] = pd.to_numeric(quotes[col], errors="raise")
+    if not np.isfinite(quotes[QUOTE_FIELDS].to_numpy(dtype=float)).all():
+        raise ValueError("Quotes file contains non-finite OHLCV values")
+
+    if quotes["Ticker"].isna().any():
+        raise ValueError("Quotes file contains missing Ticker values")
     if quotes.duplicated(KEYS).any():
         raise ValueError("Quotes file contains duplicate (Date, Ticker) rows")
     return quotes
@@ -38,11 +51,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     quotes_path = settings.artifacts_dir / "quotes.csv"
     classifier_path = settings.artifacts_dir / "classifier.joblib"
 
-    quotes = load_quotes(quotes_path) if quotes_path.exists() else None
-    classifier = ReturnClassifier.load(classifier_path) if classifier_path.exists() else None
+    quotes = load_quotes(quotes_path) if quotes_path.is_file() else None
+    classifier = ReturnClassifier.load(classifier_path) if classifier_path.is_file() else None
     if quotes is None or classifier is None:
         logger.warning(
-            "ML artifacts not found in %s; /forward will return 503", settings.artifacts_dir
+            "ML artifacts not found in %s; /forward will return 503",
+            settings.artifacts_dir,
         )
 
     application.state.forecast_service = ForecastService(

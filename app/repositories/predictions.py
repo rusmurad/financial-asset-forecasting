@@ -67,3 +67,7 @@ class InMemoryPredictionRepository:
     def list_by_user(self, user_id: int) -> list[PredictionRecord]:
         with self._lock:
             return [r for r in self._records if r.user_id == user_id]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._records.clear()

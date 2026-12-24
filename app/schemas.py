@@ -35,9 +35,9 @@ class ForecastRequest(BaseModel):
 
 
 class ClassProbabilities(BaseModel):
-    down: float
-    neutral: float
-    up: float
+    down: float = Field(allow_inf_nan=False)
+    neutral: float = Field(allow_inf_nan=False)
+    up: float = Field(allow_inf_nan=False)
 
 
 class ClassificationResult(BaseModel):
@@ -50,7 +50,7 @@ class ClassificationResult(BaseModel):
 class RegressionResult(BaseModel):
     version: str
     horizon: int
-    predicted_return: float
+    predicted_return: float = Field(allow_inf_nan=False)
 
 
 class ForecastResponse(BaseModel):

@@ -27,6 +27,7 @@ TRAIN_SPLITS = {
 def train(output_dir: Path = Path("artifacts")) -> dict[str, float | int]:
     quotes = load_quotes_clean()
     frame = add_targets(add_extended_features(quotes))
+    # Фильтруем пропуски по всем 25 признакам, чтобы точно повторить сплит из ноутбука.
     all_features = [col for group in FEATURE_GROUPS.values() for col in group]
     splits = split_by_dates(frame, splits=TRAIN_SPLITS, feature_cols=all_features)
     fit_df, test_df = splits["fit"], splits["test"]
