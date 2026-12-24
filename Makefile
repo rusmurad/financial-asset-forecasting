@@ -5,6 +5,7 @@ sync:
 
 artifacts:
 	uv run --locked python scripts/train_classifier.py
+	uv run --locked python scripts/train_regressor.py
 
 up:
 	docker compose up --build

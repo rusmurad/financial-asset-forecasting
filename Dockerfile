@@ -19,6 +19,7 @@ COPY utils/ ./utils/
 COPY scripts/ ./scripts/
 RUN uv sync --locked --no-default-groups --no-editable
 RUN PYTHONPATH=/build /opt/venv/bin/python scripts/train_classifier.py
+RUN PYTHONPATH=/build /opt/venv/bin/python scripts/train_regressor.py
 
 FROM python-base AS runtime
 RUN groupadd --gid 10001 app \

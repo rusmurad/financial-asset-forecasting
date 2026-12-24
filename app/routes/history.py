@@ -4,7 +4,12 @@ from fastapi import APIRouter, Query
 
 from app.auth_schemas import ErrorResponse
 from app.dependencies import CurrentUserDep, PredictionsDep
-from app.schemas import DeleteHistoryResponse, HistoryItem, HistoryResponse
+from app.schemas import (
+    DeleteHistoryResponse,
+    HistoryItem,
+    HistoryQuery,
+    HistoryResponse,
+)
 
 router = APIRouter(tags=["history"])
 
@@ -23,9 +28,20 @@ HISTORY_RESPONSES: dict[int | str, dict[str, Any]] = {
 def get_history(
     user: CurrentUserDep,
     predictions: PredictionsDep,
-    limit: Annotated[int, Query(ge=1, le=100)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    query: Annotated[HistoryQuery, Query()],
 ) -> HistoryResponse:
+    """Return prediction history with optional filters and pagination."""
+
+    records = predictions.list_by_user(
+        user.id,
+        ticker=query.ticker,
+        model=query.model,
+        date_from=query.date_from,
+        date_to=query.date_to,
+        limit=query.limit,
+        offset=query.offset,
+    )
+
     items = [
         HistoryItem.model_validate(
             {
@@ -38,9 +54,14 @@ def get_history(
                 "created_at": record.created_at,
             }
         )
-        for record in predictions.list_by_user(user.id, limit=limit, offset=offset)
+        for record in records
     ]
-    return HistoryResponse(items=items, limit=limit, offset=offset)
+
+    return HistoryResponse(
+        items=items,
+        limit=query.limit,
+        offset=query.offset,
+    )
 
 
 @router.delete(
