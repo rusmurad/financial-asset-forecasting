@@ -9,10 +9,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
+from app.middleware import RequestStatsMiddleware
 from app.ml.classifier import ReturnClassifier
 from app.routes.auth import router as auth_router
 from app.routes.forward import router as forward_router
 from app.routes.info import router as info_router
+from app.routes.stats import router as stats_router
 from app.services.forecast import ForecastService
 from utils.dataset import KEYS, QUOTE_FIELDS
 
@@ -53,9 +55,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Financial Asset Forecasting", lifespan=lifespan)
+app.add_middleware(RequestStatsMiddleware, fastapi_app=app)
 app.include_router(info_router)
 app.include_router(auth_router)
 app.include_router(forward_router)
+app.include_router(stats_router)
 
 
 # Заменяет стандартный 422 на безопасный

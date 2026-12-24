@@ -59,3 +59,11 @@ class ForecastResponse(BaseModel):
     date: Date
     classification: ClassificationResult | None = None
     regression: RegressionResult | None = None
+
+
+class StatsResponse(BaseModel):
+    total: int
+    errors: int
+    p50_ms: float | None = None
+    p95_ms: float | None = None
+    p99_ms: float | None = None

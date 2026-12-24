@@ -7,6 +7,7 @@ from fastapi.security import OAuth2PasswordBearer
 
 from app.config import Settings, get_settings
 from app.repositories.predictions import InMemoryPredictionRepository, PredictionRepository
+from app.repositories.request_logs import InMemoryRequestLogRepository, RequestLogRepository
 from app.repositories.users import InMemoryUserRepository, User, UserRepository
 from app.security import decode_access_token
 from app.services.forecast import ForecastService
@@ -16,6 +17,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
 
 _temporary_users = InMemoryUserRepository()
 _temporary_predictions = InMemoryPredictionRepository()
+_temporary_request_logs = InMemoryRequestLogRepository()
 
 
 def get_user_repository() -> UserRepository:
@@ -28,6 +30,11 @@ def get_prediction_repository() -> PredictionRepository:
     return _temporary_predictions
 
 
+def get_request_log_repository() -> RequestLogRepository:
+    # TODO(db): взять сессию БД через Depends и вернуть SQLAlchemy репу.
+    return _temporary_request_logs
+
+
 def get_forecast_service(request: Request) -> ForecastService:
     service: ForecastService = request.app.state.forecast_service
     return service
@@ -36,6 +43,7 @@ def get_forecast_service(request: Request) -> ForecastService:
 # прокидываем Depends
 UsersDep = Annotated[UserRepository, Depends(get_user_repository)]
 PredictionsDep = Annotated[PredictionRepository, Depends(get_prediction_repository)]
+RequestLogsDep = Annotated[RequestLogRepository, Depends(get_request_log_repository)]
 ForecastServiceDep = Annotated[ForecastService, Depends(get_forecast_service)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
