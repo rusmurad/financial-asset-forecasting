@@ -21,6 +21,7 @@ from app.config import get_settings
 from app.db.session import create_db_engine
 from app.middleware import RequestStatsMiddleware
 from app.ml.classifier import ReturnClassifier
+from app.ml.regressor import ReturnRegressor
 from app.routes.auth import router as auth_router
 from app.routes.forward import router as forward_router
 from app.routes.health import health
@@ -60,25 +61,46 @@ def load_quotes(path: Path) -> pd.DataFrame:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    settings = get_settings()  # fail если JWT_SECRET нет или некорректен
+    settings = get_settings()
+
     quotes_path = settings.artifacts_dir / "quotes.csv"
     classifier_path = settings.artifacts_dir / "classifier.joblib"
+    regressor_path = settings.artifacts_dir / "regressor.joblib"
 
     quotes = load_quotes(quotes_path) if quotes_path.is_file() else None
+
     classifier = ReturnClassifier.load(classifier_path) if classifier_path.is_file() else None
-    if quotes is None or classifier is None:
+
+    regressor = ReturnRegressor.load(regressor_path) if regressor_path.is_file() else None
+
+    if quotes is None:
         logger.warning(
-            "ML artifacts not found in %s; /forward will return 503",
+            "Quotes dataset not found in %s",
+            settings.artifacts_dir,
+        )
+
+    if classifier is None:
+        logger.warning(
+            "Classifier artifact not found in %s",
+            settings.artifacts_dir,
+        )
+
+    if regressor is None:
+        logger.warning(
+            "Regressor artifact not found in %s",
             settings.artifacts_dir,
         )
 
     application.state.forecast_service = ForecastService(
         quotes=quotes,
         classifier=classifier,
+        regressor=regressor,
         start_date=settings.forecast_start_date,
         end_date=settings.forecast_end_date,
     )
+
     engine = create_db_engine(settings)
+
     try:
         application.state.db_sessionmaker = sessionmaker(bind=engine)
         yield

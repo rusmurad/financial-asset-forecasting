@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -19,6 +19,9 @@ from app.dependencies import (
 )
 from app.main import app
 from app.ml.classifier import FEATURES, ReturnClassifier
+from app.ml.regressor import FEATURES as REGRESSION_FEATURES
+from app.ml.regressor import ReturnRegressor
+from app.ml.regressor import features_at as regression_features_at
 from app.repositories.predictions import InMemoryPredictionRepository
 from app.repositories.users import InMemoryUserRepository
 from app.security import create_access_token, hash_password
@@ -320,3 +323,94 @@ def test_settings_rejects_inverted_forecast_date_range(monkeypatch: pytest.Monke
     monkeypatch.setenv("FORECAST_END_DATE", "2023-01-01")
     with pytest.raises(ValidationError):
         Settings()  # type: ignore[call-arg]
+
+
+def test_forward_real_regressor(env: ForwardEnv) -> None:
+    X = pd.DataFrame(
+        [
+            [0.01, 0.02, 0.03],
+            [0.02, 0.04, 0.01],
+            [-0.01, 0.03, 0.05],
+            [0.03, -0.02, 0.04],
+            [-0.02, -0.01, 0.02],
+        ],
+        columns=REGRESSION_FEATURES,
+    )
+
+    y = np.array([0.03, 0.02, -0.01, 0.04, -0.02])
+
+    model = LinearRegression().fit(X, y)
+
+    regressor = ReturnRegressor(
+        pipeline=model,
+        features=REGRESSION_FEATURES,
+        version="linreg-v1",
+        horizon=21,
+    )
+
+    env.service.regressor = regressor
+
+    day = env.quotes.iloc[-1]["Date"].date()
+
+    features = regression_features_at(env.quotes, "AAPL", day)
+    expected = float(model.predict(features)[0])
+
+    response = env.client.post(
+        "/forward",
+        headers=env.headers,
+        json={
+            "ticker": "AAPL",
+            "date": day.isoformat(),
+            "model": "regression",
+        },
+    )
+
+    assert response.status_code == 200
+
+    body = response.json()
+
+    assert body["ticker"] == "AAPL"
+    assert body["date"] == day.isoformat()
+    assert body["regression"]["version"] == "linreg-v1"
+    assert body["regression"]["horizon"] == 21
+    assert body["regression"]["predicted_return"] == pytest.approx(expected)
+    assert "classification" not in body
+
+    records = env.predictions.list_by_user(1)
+
+    assert len(records) == 1
+    assert records[0].id == body["prediction_id"]
+    assert records[0].requested_model == "regression"
+    assert records[0].regression is not None
+    assert records[0].regression.predicted_return == pytest.approx(expected)
+    assert records[0].classification is None
+
+    both_response = env.client.post(
+        "/forward",
+        headers=env.headers,
+        json={
+            "ticker": "AAPL",
+            "date": day.isoformat(),
+            "model": "both",
+        },
+    )
+
+    assert both_response.status_code == 200
+
+    both_body = both_response.json()
+
+    assert "classification" in both_body
+    assert "regression" in both_body
+    assert both_body["regression"] == body["regression"]
+    assert both_body["prediction_id"] != body["prediction_id"]
+
+    records = env.predictions.list_by_user(1)
+
+    assert len(records) == 2
+
+    both_record = next(record for record in records if record.id == both_body["prediction_id"])
+
+    assert both_record.requested_model == "both"
+    assert both_record.classification is not None
+    assert both_record.regression is not None
+    assert both_record.regression.predicted_return == pytest.approx(expected)

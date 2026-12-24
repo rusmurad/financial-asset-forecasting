@@ -3,7 +3,7 @@ from datetime import date as Date
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ServiceInfo(BaseModel):
@@ -60,6 +60,63 @@ class ForecastResponse(BaseModel):
     date: Date
     classification: ClassificationResult | None = None
     regression: RegressionResult | None = None
+
+
+class HistoryQuery(BaseModel):
+    """Параметры фильтрации и пагинации истории прогнозов."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ticker: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=10,
+        description="Stock ticker, for example AAPL",
+    )
+
+    model: Literal["classification", "regression", "both"] | None = Field(
+        default=None,
+        description="Requested prediction mode",
+    )
+
+    date_from: Date | None = Field(
+        default=None,
+        description="Minimum quote date, inclusive",
+    )
+
+    date_to: Date | None = Field(
+        default=None,
+        description="Maximum quote date, inclusive",
+    )
+
+    limit: int = Field(
+        default=50,
+        ge=1,
+        le=100,
+        description="Maximum number of records to return",
+    )
+
+    offset: int = Field(
+        default=0,
+        ge=0,
+        description="Number of matching records to skip",
+    )
+
+    @field_validator("ticker", mode="before")
+    @classmethod
+    def normalize_ticker(cls, value: object) -> object:
+        return value.strip().upper() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_date_range(self) -> "HistoryQuery":
+        if (
+            self.date_from is not None
+            and self.date_to is not None
+            and self.date_from > self.date_to
+        ):
+            raise ValueError("date_from must not be later than date_to")
+
+        return self
 
 
 class HistoryItem(BaseModel):

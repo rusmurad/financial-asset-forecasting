@@ -54,21 +54,42 @@ class PostgresPredictionRepository:
         self,
         user_id: int,
         *,
+        ticker: str | None = None,
+        model: str | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> list[PredictionRecord]:
         if offset > MAX_POSTGRES_OFFSET:
             return []
-        statement = (
-            select(PredictionModel)
-            .where(PredictionModel.user_id == user_id)
-            .order_by(PredictionModel.created_at.desc(), PredictionModel.id.desc())
+
+        statement = select(PredictionModel).where(PredictionModel.user_id == user_id)
+
+        if ticker is not None:
+            statement = statement.where(PredictionModel.ticker == ticker)
+
+        if model is not None:
+            statement = statement.where(PredictionModel.requested_model == model)
+
+        if date_from is not None:
+            statement = statement.where(PredictionModel.quote_date >= date_from)
+
+        if date_to is not None:
+            statement = statement.where(PredictionModel.quote_date <= date_to)
+
+        statement = statement.order_by(
+            PredictionModel.created_at.desc(),
+            PredictionModel.id.desc(),
         )
+
         if limit is not None:
             statement = statement.limit(limit)
+
         if offset:
             statement = statement.offset(offset)
-        return [self._to_record(model) for model in self._session.scalars(statement)]
+
+        return [self._to_record(record) for record in self._session.scalars(statement)]
 
     def delete_by_user(self, user_id: int) -> int:
         statement = (

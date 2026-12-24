@@ -32,7 +32,15 @@ class PredictionRepository(Protocol):
     ) -> int: ...
 
     def list_by_user(
-        self, user_id: int, *, limit: int | None = None, offset: int = 0
+        self,
+        user_id: int,
+        *,
+        ticker: str | None = None,
+        model: str | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[PredictionRecord]: ...
 
     def delete_by_user(self, user_id: int) -> int: ...
@@ -71,13 +79,35 @@ class InMemoryPredictionRepository:
             return record.id
 
     def list_by_user(
-        self, user_id: int, *, limit: int | None = None, offset: int = 0
+        self,
+        user_id: int,
+        *,
+        ticker: str | None = None,
+        model: str | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[PredictionRecord]:
         with self._lock:
-            records = [r for r in self._records if r.user_id == user_id]
-            records.sort(key=lambda r: (r.created_at, r.id), reverse=True)
+            records = [
+                record
+                for record in self._records
+                if record.user_id == user_id
+                and (ticker is None or record.ticker == ticker)
+                and (model is None or record.requested_model == model)
+                and (date_from is None or record.quote_date >= date_from)
+                and (date_to is None or record.quote_date <= date_to)
+            ]
+
+            records.sort(
+                key=lambda record: (record.created_at, record.id),
+                reverse=True,
+            )
+
             if limit is None:
                 return records[offset:]
+
             return records[offset : offset + limit]
 
     def delete_by_user(self, user_id: int) -> int:
