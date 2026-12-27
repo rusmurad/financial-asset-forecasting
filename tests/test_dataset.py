@@ -1,12 +1,15 @@
 import unittest
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
 
+from tests.quotes_factory import make_synthetic_quotes
 from utils.dataset import (
     BASE_FEATURE_COLS,
     FEATURE_GROUPS,
+    QUOTE_FIELDS,
     TOP_TICKERS,
     add_base_features,
     add_extended_features,
@@ -14,36 +17,27 @@ from utils.dataset import (
     load_quotes_clean,
     prepare_dataset,
     purged_time_series_splits,
-    split_by_dates,
 )
 
 
-def make_synthetic_quotes(n_days=80, tickers=("AAA", "BBB")):
-    dates = pd.bdate_range("2020-01-02", periods=n_days)
-    rows = []
-    for offset, ticker in enumerate(tickers):
-        prices = 100.0 + offset * 50.0 + np.arange(n_days, dtype=float)
-        for day, price in zip(dates, prices):
-            rows.append(
-                {
-                    "Date": day,
-                    "Ticker": ticker,
-                    "Open": price,
-                    "High": price + 1.0,
-                    "Low": price - 1.0,
-                    "Close": price + 0.5,
-                    "Adj Close": price,
-                    "Volume": 1000.0 + offset * 500.0 + (day.day * 10.0),
-                }
-            )
-    return pd.DataFrame(rows)
+def make_raw_prices() -> pd.DataFrame:
+    # Include weekday holidays so load_quotes_clean must apply the trading calendar.
+    dates = pd.bdate_range("2010-01-01", "2025-12-31", name="Date")
+    columns = pd.MultiIndex.from_product([QUOTE_FIELDS, TOP_TICKERS], names=["Price", "Ticker"])
+    values = np.arange(len(dates), dtype=float)[:, None] + 100.0
+    prices = np.broadcast_to(values, (len(dates), len(columns)))
+    return pd.DataFrame(prices, index=dates, columns=columns)
 
 
 class DatasetPipelineTests(unittest.TestCase):
     def test_load_quotes_clean_reads_local_cache_without_network(self):
-        with patch("utils.dataset.yf.download", side_effect=AssertionError("network call")):
-            quotes = load_quotes_clean()
+        with TemporaryDirectory() as directory:
+            with patch("utils.dataset.yf.download", return_value=make_raw_prices()):
+                original = load_quotes_clean(data_dir=directory)
+            with patch("utils.dataset.yf.download", side_effect=AssertionError("network call")):
+                quotes = load_quotes_clean(data_dir=directory)
 
+        pd.testing.assert_frame_equal(original, quotes)
         self.assertEqual(len(quotes), 40240)
         self.assertEqual(set(quotes["Ticker"].unique()), set(TOP_TICKERS))
         self.assertFalse(quotes.isna().any().any())
@@ -81,7 +75,7 @@ class DatasetPipelineTests(unittest.TestCase):
     def test_extended_features_have_no_lookahead_leakage(self):
         quotes = make_synthetic_quotes(n_days=100, tickers=("AAA", "BBB", "CCC"))
         cutoff = quotes["Date"].unique()[75]
-        all_cols = sum(FEATURE_GROUPS.values(), [])
+        all_cols = [column for group in FEATURE_GROUPS.values() for column in group]
 
         base = add_extended_features(quotes)
         altered = quotes.copy()
@@ -93,8 +87,11 @@ class DatasetPipelineTests(unittest.TestCase):
         pd.testing.assert_frame_equal(left, right)
 
     def test_split_by_dates_purges_boundary_targets(self):
-        with patch("utils.dataset.yf.download", side_effect=AssertionError("network call")):
-            splits, feature_cols = prepare_dataset()
+        with (
+            TemporaryDirectory() as directory,
+            patch("utils.dataset.yf.download", return_value=make_raw_prices()),
+        ):
+            splits, feature_cols = prepare_dataset(data_dir=directory)
 
         self.assertEqual(feature_cols, BASE_FEATURE_COLS)
         for name in ("train", "val", "test"):

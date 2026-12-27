@@ -1,26 +1,28 @@
 import ast
+import hashlib
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 import pandas as pd
-
 
 NOTEBOOK = Path(__file__).resolve().parents[1] / "notebooks" / "eda.ipynb"
 
 
 def cache_namespace():
     notebook = json.loads(NOTEBOOK.read_text())
-    cell = next(cell for cell in notebook["cells"] if cell["cell_type"] == "code")
-    tree = ast.parse("".join(cell["source"]))
-    # Execute the real cache helper without running the notebook's network calls.
-    tree.body = [
-        node for node in tree.body
-        if isinstance(node, (ast.Import, ast.ImportFrom, ast.FunctionDef))
+    # Extract the helper independently of cell order, without running downloads.
+    definitions: list[ast.stmt] = [
+        node
+        for cell in notebook["cells"]
+        if cell["cell_type"] == "code"
+        for node in ast.parse("".join(cell["source"])).body
+        if isinstance(node, ast.FunctionDef) and node.name == "load_or_download"
     ]
-    namespace = {}
-    exec(compile(tree, str(NOTEBOOK), "exec"), namespace)
+    tree = ast.Module(body=definitions, type_ignores=[])
+    namespace = {"hashlib": hashlib, "json": json, "pd": pd, "tempfile": tempfile, "Path": Path}
+    exec(compile(tree, str(NOTEBOOK), "exec"), namespace)  # noqa: S102 - project notebook
     return namespace
 
 
@@ -59,9 +61,10 @@ class DataCacheTests(unittest.TestCase):
         }
         self.load("prices", parameters, lambda: self.frame)
         changed_frame = self.frame * 2
-        for change in [
+        changes: list[dict[str, object]] = [
             {"tickers": ["MSFT"]}, {"start": "2024-01-01"}, {"auto_adjust": False},
-        ]:
+        ]
+        for change in changes:
             with self.subTest(change=change):
                 changed = {**parameters, **change}
                 result = self.load("prices", changed, lambda: changed_frame)
@@ -96,7 +99,7 @@ class DataCacheTests(unittest.TestCase):
         for invalid in [None, pd.DataFrame(), pd.DataFrame({"Close": [float("nan")]})]:
             with self.subTest(invalid=type(invalid).__name__):
                 with self.assertRaises(RuntimeError):
-                    self.load("prices", {}, lambda: invalid)
+                    self.load("prices", {}, lambda value=invalid: value)
                 self.assertEqual(list(self.directory.iterdir()), [])
 
 

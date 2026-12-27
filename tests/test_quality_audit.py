@@ -1,8 +1,10 @@
 import ast
 import json
-from pathlib import Path
 import unittest
+from pathlib import Path
+from typing import Any
 
+import exchange_calendars as xcals
 import numpy as np
 import pandas as pd
 
@@ -11,7 +13,7 @@ class QualityAuditTests(unittest.TestCase):
     def setUp(self):
         notebook_path = Path(__file__).resolve().parents[1] / "notebooks" / "eda.ipynb"
         notebook = json.loads(notebook_path.read_text())
-        definitions = []
+        definitions: list[ast.stmt] = []
         for cell in notebook["cells"]:
             if cell["cell_type"] == "code":
                 definitions.extend(
@@ -19,8 +21,9 @@ class QualityAuditTests(unittest.TestCase):
                     if isinstance(node, ast.FunctionDef) and node.name == "find_quality_issues"
                 )
         self.assertTrue(definitions, "Quote-quality checks are not implemented")
-        namespace = {"pd": pd, "np": np}
-        exec(compile(ast.Module(body=definitions, type_ignores=[]), str(notebook_path), "exec"), namespace)
+        namespace: dict[str, Any] = {"pd": pd, "np": np}
+        tree = ast.Module(body=definitions, type_ignores=[])
+        exec(compile(tree, str(notebook_path), "exec"), namespace)  # noqa: S102 - project notebook
         self.check = namespace["find_quality_issues"]
         self.sessions = pd.DatetimeIndex(["2025-01-02", "2025-01-03"])
         self.valid = pd.DataFrame({
@@ -52,7 +55,7 @@ class QualityAuditTests(unittest.TestCase):
 
     def test_conflicting_keys_and_non_trading_dates_are_flagged(self):
         frame = self.valid.copy()
-        frame.loc[1, "Date"] = frame.loc[0, "Date"]
+        frame.loc[1, "Date"] = self.sessions[0]
         self.assertTrue(self.check(frame, self.sessions).any(axis=1).all())
         frame = self.valid.copy()
         frame.loc[0, "Date"] = pd.Timestamp("2025-01-04")
@@ -60,7 +63,7 @@ class QualityAuditTests(unittest.TestCase):
 
     def test_price_checks_allow_small_floating_point_roundoff(self):
         frame = self.valid.copy()
-        frame.loc[0, "High"] = frame.loc[0, "Close"] - 1e-10
+        frame.at[0, "High"] = frame["Close"].iat[0] - 1e-10
         self.assertFalse(self.check(frame, self.sessions).any(axis=None))
 
     def test_coverage_window_can_start_on_a_market_holiday(self):
@@ -77,10 +80,11 @@ class QualityAuditTests(unittest.TestCase):
             columns=pd.MultiIndex.from_product([fields, ["AAPL"]], names=["Price", "Ticker"]),
         )
         namespace = {
+            "xcals": xcals,
             "pd": pd, "top_tickers": ["AAPL"], "ohlcv_top_not_adj": prices,
             "ohlcv_params": {"start": "2010-01-01", "end": "2010-01-09"},
         }
-        exec(compile(source, str(path), "exec"), namespace)
+        exec(compile(source, str(path), "exec"), namespace)  # noqa: S102 - project notebook
         self.assertEqual(len(namespace["expected_grid"]), 5)
         self.assertEqual(namespace["aligned_quotes"].isna().all(axis=1).sum(), 3)
 
