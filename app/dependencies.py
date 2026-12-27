@@ -3,28 +3,23 @@
 from collections.abc import Callable
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db.session import get_db
 from app.repositories.postgres_predictions import PostgresPredictionRepository
+from app.repositories.postgres_request_logs import PostgresRequestLogRepository
 from app.repositories.postgres_users import PostgresUserRepository
 from app.repositories.predictions import PredictionRepository
-from app.repositories.request_logs import (
-    InMemoryRequestLogRepository,
-    RequestLogEntry,
-    RequestLogRepository,
-)
+from app.repositories.request_logs import RequestLogEntry, RequestLogRepository
 from app.repositories.users import User, UserRepository
 from app.security import decode_access_token
 from app.services.forecast import ForecastService
 
 # нет header => 401. В Swagger появляется кнопка Authorize.
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
-
-_temporary_request_logs = InMemoryRequestLogRepository()
 
 
 def get_user_repository(
@@ -39,15 +34,20 @@ def get_prediction_repository(
     return PostgresPredictionRepository(session)
 
 
-def get_request_log_repository() -> RequestLogRepository:
-    # TODO(db): для роута GET /stats взять сессию БД через Depends и вернуть SQLAlchemy репу.
-    return _temporary_request_logs
+def get_request_log_repository(
+    session: Annotated[Session, Depends(get_db, scope="function")],
+) -> RequestLogRepository:
+    return PostgresRequestLogRepository(session)
 
 
-def get_request_log_writer() -> Callable[[RequestLogEntry], None]:
-    # TODO(db): middleware вызывает writer в отдельном потоке без FastAPI Depends;
-    # вернуть функцию, которая сама открывает сессию БД, пишет entry, делает commit и закрывает ее.
-    return _temporary_request_logs.add
+def get_request_log_writer(application: FastAPI) -> Callable[[RequestLogEntry], None]:
+    session_factory = application.state.db_sessionmaker
+
+    def write(entry: RequestLogEntry) -> None:
+        with session_factory() as session:
+            PostgresRequestLogRepository(session).add(entry)
+
+    return write
 
 
 def get_forecast_service(request: Request) -> ForecastService:

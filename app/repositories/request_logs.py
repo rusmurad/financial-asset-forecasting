@@ -1,4 +1,4 @@
-"""Временное in-memory хранилище логов запросов до подключения БД."""
+"""Контракт хранилища логов запросов и in-memory реализация для тестов."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -22,7 +22,7 @@ class RequestLogRepository(Protocol):
 
 
 class InMemoryRequestLogRepository:
-    """TODO(db): заменить на SQLAlchemy."""
+    """In-memory реализация для unit-тестов без PostgreSQL."""
 
     def __init__(self) -> None:
         self._entries: list[RequestLogEntry] = []

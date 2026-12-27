@@ -1,10 +1,13 @@
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import SQLAlchemyError
 
+from app.db.models import RequestLogModel
 from app.dependencies import (
     get_request_log_repository,
     get_request_log_writer,
@@ -12,6 +15,7 @@ from app.dependencies import (
 )
 from app.main import app
 from app.middleware import RequestStatsMiddleware
+from app.repositories.postgres_request_logs import PostgresRequestLogRepository
 from app.repositories.request_logs import InMemoryRequestLogRepository, RequestLogEntry
 from app.repositories.users import InMemoryUserRepository
 from app.security import create_access_token, hash_password
@@ -149,3 +153,46 @@ def test_stats_logging_failure_does_not_break_200_or_mask_500() -> None:
     with TestClient(temp_app, raise_server_exceptions=False) as client:
         assert client.get("/ok").status_code == 200
         assert client.get("/fail").status_code == 500
+
+
+def test_postgres_request_log_repository_add_list_and_rollback() -> None:
+    class FakeSession:
+        def __init__(self, fail_commit: bool = False) -> None:
+            self.fail_commit = fail_commit
+            self.rows: list[RequestLogModel] = []
+            self.committed = 0
+            self.rolled_back = 0
+
+        def add(self, row: RequestLogModel) -> None:
+            self.rows.append(row)
+
+        def commit(self) -> None:
+            if self.fail_commit:
+                raise SQLAlchemyError("db error")
+            self.committed += 1
+
+        def rollback(self) -> None:
+            self.rolled_back += 1
+
+        def scalars(self, statement: Any) -> list[RequestLogModel]:
+            return list(self.rows)
+
+    now = datetime.now(UTC)
+    entry = RequestLogEntry(
+        method="POST",
+        path="/forward",
+        status_code=200,
+        duration_ms=12.5,
+        created_at=now,
+    )
+
+    session: Any = FakeSession()
+    repo = PostgresRequestLogRepository(session)
+    repo.add(entry)
+    assert session.committed == 1
+    assert repo.list_all() == [entry]
+
+    failing_session: Any = FakeSession(fail_commit=True)
+    with pytest.raises(SQLAlchemyError):
+        PostgresRequestLogRepository(failing_session).add(entry)
+    assert failing_session.rolled_back == 1

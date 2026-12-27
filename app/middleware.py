@@ -59,11 +59,10 @@ class RequestStatsMiddleware:
                 created_at=datetime.now(UTC),
             )
             try:
-                provider = self.fastapi_app.dependency_overrides.get(
-                    get_request_log_writer,
-                    get_request_log_writer,
+                override = self.fastapi_app.dependency_overrides.get(get_request_log_writer)
+                writer = (
+                    override() if override is not None else get_request_log_writer(self.fastapi_app)
                 )
-                writer = provider()
                 await asyncio.to_thread(writer, entry)
             except Exception:
                 logger.warning("Failed to record request stats", exc_info=True)
